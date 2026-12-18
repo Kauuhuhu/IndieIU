@@ -1,0 +1,20 @@
+{
+  "_note": [
+    "The subject list for the Timetable page. Edit names, types or colours here.",
+    "type must be one of: theory, lab, activity.",
+    "color must be a hex colour like #3b82f6 and should be different for every subject.",
+    "short (optional) is the shorter name used inside the small timetable cells."
+  ],
+  "subjects": [
+    { "id": "applied-math",         "name": "Applied Mathematics",                               "short": "Applied Mathematics",         "type": "theory",   "color": "#3b82f6" },
+    { "id": "physics-emerging",     "name": "Physics for Emerging Technologies",                 "short": "Physics (Emerging Tech)",     "type": "theory",   "color": "#8b5cf6" },
+    { "id": "dlchb-theory",         "name": "Digital Logic and Computer Hardware Basics",        "short": "Digital Logic & Hardware",    "type": "theory",   "color": "#f59e0b" },
+    { "id": "dlchb-lab",            "name": "Digital Logic and Computer Hardware Basics Lab",    "short": "Digital Logic & Hardware Lab","type": "lab",      "color": "#f97316" },
+    { "id": "pps-theory",           "name": "Programming Paradigm and Problem Solving",          "short": "Programming (PPS)",           "type": "theory",   "color": "#10b981" },
+    { "id": "pps-lab",              "name": "Programming Paradigm and Problem Solving Lab",      "short": "Programming (PPS) Lab",       "type": "lab",      "color": "#14b8a6" },
+    { "id": "dpgai-theory",         "name": "Digital Productivity and Generative AI Tools",      "short": "Digital Productivity & GenAI","type": "theory",   "color": "#ec4899" },
+    { "id": "dfi-lab",              "name": "Digital Fabrication and Innovation Lab",            "short": "Digital Fabrication Lab",     "type": "lab",      "color": "#06b6d4" },
+    { "id": "prof-comm",            "name": "Professional Communication Skills",                 "short": "Professional Communication",  "type": "theory",   "color": "#84cc16" },
+    { "id": "yoga-wellness",        "name": "Physical Fitness / Wellness Program (Yoga)",        "short": "Yoga / Wellness",             "type": "activity", "color": "#f43f5e" }
+  ]
+}
