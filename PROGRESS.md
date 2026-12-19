@@ -62,8 +62,38 @@ Unofficial student-run portal for Indira University students (Generative AI mini
 - [x] One-day view with day tabs below 1180px wide (phones and small tablets), because the 6-column grid needs about 860px
 - [x] Dark and light themes: subject colours are mixed into the card colour so text stays readable
 
+## Step 5 – Attendance  ✅ DONE
+- [x] No subject setup: the 10 subjects come from `data/subjects.json`, so each starts with an attendance card at 0/0
+- [x] "Today's classes": today's classes from the Timetable, each with Present / Absent / No class (cancelled is never counted); status shown, can be changed or cleared
+- [x] No double counting: marks are stored by date + slot, so marking the same class twice just updates it
+- [x] "Mark a past day": date picker (up to today) using that weekday's timetable
+- [x] "Holiday" button: marks a whole day as no classes (and can be removed again)
+- [x] Overall summary: % and attended / held, colour-coded (green at or above target, amber within 10 points below, red lower)
+- [x] Subject cards: attended / total, %, progress bar with a target tick, and a smart message ("You can miss X more..." / "Attend the next X classes in a row...")
+- [x] Target slider (60 to 90, default 75) updates every calculation
+- [x] Manual correction buttons per subject (Attended -1 / +1, Missed -1 / +1) and "Reset all" with confirmation
+- [x] History: recent marks and holidays by date, each with Undo
+- [x] A lab that spans 2 slots counts as 2 classes
+- [x] Saved in `localStorage`; the page says "Your data is stored only on this device."
+- [x] The bunk formulas are explained in a code comment at the top of the Attendance section in `app.js`
+
+## Step 5b – Sign in with Firebase  ✅ DONE (needs your Firebase settings)
+- [x] Sign in page (`#/signin`), opened from the new Sign in button in the top bar (becomes your initial once signed in)
+  - [x] Email + password sign in, Create account (with optional name and a verification email), Continue with Google, Forgot password
+  - [x] Show / hide password, validation, clear error messages for Firebase error codes, buttons switch off while waiting
+  - [x] Account view: name, email, verified badge, Resend verification, Sign out
+- [x] `firebase-config.js` (your project settings go here) and `auth.js` (the only file that talks to Firebase, Firebase SDK 13.1.0 from Google's CDN)
+- [x] Signing in is optional; the rest of the app works without it. Attendance and timetable are still stored only on the device
+
+### Firebase setup checklist (do this once)
+- [ ] Create a project at console.firebase.google.com and add a Web app (the `</>` icon)
+- [ ] Paste the `firebaseConfig` values into `firebase-config.js`
+- [ ] Authentication > Sign-in method: turn ON Email/Password and Google
+- [ ] Authentication > Settings > Authorized domains: add `YOUR-NAME.github.io` (and `127.0.0.1` if you test with Live Server)
+- [ ] Upload `auth.js` and `firebase-config.js` to the repo root (next to `index.html`) and the updated `index.html`, `app.js`, `style.css`
+- [ ] Test on the live site: create an account, sign out, sign in, Google, forgot password
+
 ## Pending (build in this order)
-- [ ] Step 5 – Attendance tracker (reuse the subjects from `data/subjects.json`; mark present/absent, % and bunk calculator, saved in localStorage)
 - [ ] Step 6 – Study Materials (notes, PYQs, official LMS links from JSON)
 - [ ] Step 7 – Academics (exam schedule, results / SGPA calculator)
 - [ ] Step 8 – Campus Life (nearby PGs/hostels with warden contacts, clubs)
@@ -73,6 +103,8 @@ Unofficial student-run portal for Indira University students (Generative AI mini
 - [ ] Step 12 – Polish: real favicon, accessibility pass, deploy (GitHub Pages / Netlify)
 
 ## Things to fix before real use
+- [ ] Connect Firebase (see the setup checklist above); until then the Sign in page shows setup steps
+- [ ] Decide what an account is FOR (for example syncing attendance and the timetable across devices with Firestore). Right now signing in does not change any data
 - [ ] Set the real class time slots (the 9:00 to 16:00 slots in `data/timetable.json` are placeholders) and optionally pre-fill the default timetable
 - [ ] Add phone numbers and emails for the 6 faculty in `data/faculty.js`
 - [ ] Replace the 2 **placeholder** entries in `data/emergency.js` (Campus security desk, Pharmacy) with real numbers

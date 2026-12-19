@@ -13,6 +13,7 @@
      9. Faculty Directory + official links on Study Materials
     10. Timetable (weekly grid, today card, edit mode, export / import)
     11. Attendance (marks per class, subject cards, bunk calculator, history)
+    12. Sign in (Firebase Authentication through auth.js)
    To add a new page later: add it to PAGES and to NAV_GROUPS. That's it!
    ===================================================================== */
 
@@ -53,6 +54,10 @@ const ICONS = {
   external:   '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   x:          '<path d="M18 6 6 18M6 6l12 12"/>',
   table:      '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/>',
+  user:       '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  eye:        '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff:     '<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.7C3.9 8.5 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  logout:     '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   phone:      '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
 };
 
@@ -113,6 +118,11 @@ const PAGES = {
     title: "Emergency", icon: "siren", group: null,
     blurb: "One-tap help numbers: ambulance, police, fire, hospitals and safety helplines.",
     coming: ["Ambulance, police and fire numbers", "Nearby hospitals and pharmacies", "Women and child safety helplines"],
+  },
+  signin: {
+    title: "Sign in", icon: "user", group: null,
+    blurb: "Sign in or create an IndieIU account.",
+    coming: ["Sign in with email or Google", "Create an account", "Reset your password"],
   },
   settings: {
     title: "Settings", icon: "settings", group: null,
@@ -217,6 +227,9 @@ function renderPage() {
   } else if (id === "emergency") {
     pageEl.innerHTML = emergencyPageHTML();
     initEmergencyPage();           // load the contacts and connect filters, search, sort
+  } else if (id === "signin") {
+    pageEl.innerHTML = signinPageHTML();
+    initSigninPage();              // connect the form (or the sign-out button)
   } else if (id === "attendance") {
     pageEl.innerHTML = attendancePageHTML();
     initAttendancePage();          // load subjects + timetable + saved marks, then draw
@@ -2586,7 +2599,301 @@ function attRenderHistory() {
   el.innerHTML = html;
 }
 
+/* ---------- 12. SIGN IN (Firebase Authentication) ---------- */
+
+/*
+  HOW THE PIECES FIT TOGETHER
+  - auth.js (a separate file) is the only code that talks to Firebase. It creates
+    window.IndieAuth and fires an "indieauth" event whenever the sign-in state changes.
+  - THIS section only draws the screens and calls IndieAuth. It never touches Firebase directly.
+  - Signing in is OPTIONAL. Attendance, timetable and the rest still work without an account.
+*/
+
+let authTimedOut = false;       // true if auth.js never started (see the timer below)
+let authPageStatus = "";        // which version of the Sign in page is on screen
+
+// If auth.js has not created window.IndieAuth after 6 seconds, assume it could not load
+// (for example the site was opened by double-clicking, or the network is down).
+setTimeout(() => {
+  if (!window.IndieAuth) { authTimedOut = true; authChanged(); }
+}, 6000);
+
+// One word that describes where we are:
+// "loading", "unavailable", "unconfigured", "signedout" or "signedin"
+function authStatus() {
+  const a = window.IndieAuth;
+  if (!a) return authTimedOut ? "unavailable" : "loading";
+  if (!a.configured) return "unconfigured";
+  if (a.error) return "unavailable";
+  if (!a.ready) return "loading";
+  return a.user ? "signedin" : "signedout";
+}
+
+// Plain-English messages for Firebase's error codes
+const AUTH_ERRORS = {
+  "auth/invalid-email": "That email address does not look right.",
+  "auth/missing-password": "Enter your password.",
+  "auth/invalid-credential": "Wrong email or password.",
+  "auth/wrong-password": "Wrong email or password.",
+  "auth/user-not-found": "Wrong email or password.",
+  "auth/email-already-in-use": "An account with this email already exists. Try signing in instead.",
+  "auth/weak-password": "Choose a stronger password (at least 6 characters).",
+  "auth/too-many-requests": "Too many attempts. Wait a few minutes and try again.",
+  "auth/network-request-failed": "No internet connection. Check your network and try again.",
+  "auth/popup-closed-by-user": "The Google window was closed before sign-in finished.",
+  "auth/cancelled-popup-request": "The Google window was closed before sign-in finished.",
+  "auth/popup-blocked": "Your browser blocked the Google window. Allow pop-ups for this site and try again.",
+  "auth/unauthorized-domain": "This website address is not allowed in your Firebase project yet. Add it under Authentication, Settings, Authorized domains.",
+  "auth/operation-not-allowed": "This sign-in method is not turned on in Firebase yet. Turn it on under Authentication, Sign-in method.",
+  "auth/user-disabled": "This account has been disabled.",
+  "auth/invalid-api-key": "The settings in firebase-config.js look wrong. Check the apiKey.",
+  "auth/unavailable": "Sign-in could not load. Check your internet connection and reload the page.",
+};
+function authErrorText(err) {
+  console.error("Sign-in error:", err);
+  return AUTH_ERRORS[err && err.code] || "Something went wrong. Please try again.";
+}
+
+function authInitial(user) {   // first letter of the name (or email), capitalised
+  return ((user.name || user.email || "?").trim()[0] || "?").toUpperCase();
+}
+
+/* ----- The Sign in button in the top bar ----- */
+
+function renderAuthButton() {
+  const btn = document.getElementById("auth-btn");
+  if (!btn) return;
+  const user = authStatus() === "signedin" ? window.IndieAuth.user : null;
+  if (user) {
+    const label = user.name || user.email || "Account";
+    btn.className = "auth-btn signed-in";
+    btn.innerHTML = `<span class="auth-initial" aria-hidden="true">${escapeHTML(authInitial(user))}</span><span class="label">${escapeHTML(label.split(/[\s@]/)[0])}</span>`;
+    btn.setAttribute("aria-label", `Your account: ${label}`);
+  } else {
+    btn.className = "auth-btn";
+    btn.innerHTML = `${icon("user")}<span class="label">Sign in</span>`;
+    btn.setAttribute("aria-label", "Sign in");
+  }
+}
+
+// Runs whenever auth.js says "something changed"
+function authChanged() {
+  renderAuthButton();
+  if (currentPageId() !== "signin") return;
+  const status = authStatus();
+  // Redraw the page, but NOT while someone is typing in the sign-in form (status unchanged)
+  if (status !== authPageStatus || status === "signedin") {
+    pageEl.innerHTML = signinPageHTML();
+    initSigninPage();
+  }
+}
+window.addEventListener("indieauth", authChanged);
+
+/* ----- The page layout ----- */
+
+const GOOGLE_G = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.7v3h3.9c2.3-2.1 3.5-5.2 3.5-8.9z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 7.9-2.9l-3.9-3c-1.1.7-2.5 1.2-4 1.2-3.1 0-5.7-2.1-6.6-4.9H1.4v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.4 14.4a7.2 7.2 0 0 1 0-4.6V6.7H1.4a12 12 0 0 0 0 10.8l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.4 6.7l4 3.1C6.3 6.9 8.9 4.8 12 4.8z"/></svg>`;
+
+function signinPageHTML() {
+  const status = authStatus();
+  authPageStatus = status;
+  const wrap = (inner) => `<div class="auth-page"><div class="card auth-card">${inner}</div></div>`;
+
+  if (status === "loading") {
+    return wrap(`<h1>Sign in</h1><p class="auth-sub">Checking your sign-in status…</p>`);
+  }
+  if (status === "unavailable") {
+    return wrap(`<h1>Sign-in is not available</h1>
+      <p class="auth-sub">The sign-in service could not load. Check your internet connection, and open the site from its web address (GitHub Pages or Live Server) instead of double-clicking the file. The rest of IndieIU works without it.</p>
+      <a class="btn" href="#/home">Back to Home</a>`);
+  }
+  if (status === "unconfigured") {
+    return wrap(`<h1>Sign-in is not connected yet</h1>
+      <p class="auth-sub">This site needs your Firebase project settings. To connect it:</p>
+      <ol class="auth-steps">
+        <li>Create a project at <strong>console.firebase.google.com</strong> and add a Web app.</li>
+        <li>Copy the settings into <code>firebase-config.js</code>.</li>
+        <li>In Authentication, turn on <strong>Email/Password</strong> and <strong>Google</strong>.</li>
+        <li>In Authentication, Settings, Authorized domains, add your website address.</li>
+      </ol>`);
+  }
+  if (status === "signedin") {
+    const u = window.IndieAuth.user;
+    return wrap(`
+      <div class="auth-avatar" aria-hidden="true">${escapeHTML(authInitial(u))}</div>
+      <h1>Hi, ${escapeHTML(u.name || "there")}</h1>
+      <p class="auth-sub">${escapeHTML(u.email)}</p>
+      ${u.verified
+        ? `<p class="auth-badge ok">Email verified</p>`
+        : `<p class="auth-badge warn">Email not verified</p>
+           <button class="link-btn" type="button" id="auth-resend">Resend verification email</button>`}
+      <p class="auth-msg" id="auth-msg" role="status" aria-live="polite"></p>
+      <p class="auth-foot">Your attendance and timetable are still stored only on this device.</p>
+      <div class="auth-actions">
+        <a class="btn primary" href="#/home">Go to Home</a>
+        <button class="btn" type="button" id="auth-signout">${icon("logout")}Sign out</button>
+      </div>`);
+  }
+  // signed out: the form
+  return wrap(`
+    <h1 id="auth-title">Welcome back</h1>
+    <p class="auth-sub" id="auth-sub">Sign in to your IndieIU account.</p>
+    <div class="auth-tabs" role="group" aria-label="Sign in or create account">
+      <button class="auth-tab active" type="button" data-mode="signin" aria-pressed="true">Sign in</button>
+      <button class="auth-tab" type="button" data-mode="signup" aria-pressed="false">Create account</button>
+    </div>
+    <button class="auth-google" type="button" id="auth-google">${GOOGLE_G}<span>Continue with Google</span></button>
+    <div class="auth-or"><span>or use your email</span></div>
+    <form id="auth-form" novalidate>
+      <label class="auth-field" id="auth-name-field" hidden>Your name (optional)
+        <input class="field" id="auth-name" type="text" maxlength="40" autocomplete="name" />
+      </label>
+      <label class="auth-field">Email
+        <input class="field" id="auth-email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" />
+      </label>
+      <label class="auth-field">Password
+        <span class="auth-pw">
+          <input class="field" id="auth-password" type="password" autocomplete="current-password" />
+          <button class="auth-eye" type="button" id="auth-eye" aria-label="Show password" aria-pressed="false">${icon("eye")}</button>
+        </span>
+      </label>
+      <p class="auth-hint" id="auth-pwhint" hidden>Use at least 6 characters.</p>
+      <div class="auth-row"><button class="link-btn" type="button" id="auth-forgot">Forgot password?</button></div>
+      <p class="auth-msg" id="auth-msg" role="alert" aria-live="polite"></p>
+      <button class="btn primary auth-submit" id="auth-submit" type="submit">Sign in</button>
+    </form>
+    <p class="auth-foot">Signing in is optional. Your attendance and timetable are still stored only on this device.</p>`);
+}
+
+function initSigninPage() {
+  const status = authStatus();
+
+  // ----- Signed in: Sign out and Resend buttons -----
+  if (status === "signedin") {
+    const msg = document.getElementById("auth-msg");
+    document.getElementById("auth-signout").addEventListener("click", async () => {
+      try { await window.IndieAuth.signOut(); showToast("You are signed out."); }
+      catch (err) { msg.className = "auth-msg error"; msg.textContent = authErrorText(err); }
+    });
+    const resend = document.getElementById("auth-resend");
+    if (resend) resend.addEventListener("click", async () => {
+      try {
+        await window.IndieAuth.resendVerification();
+        msg.className = "auth-msg ok";
+        msg.textContent = "Verification email sent. Check your inbox (and spam folder).";
+      } catch (err) { msg.className = "auth-msg error"; msg.textContent = authErrorText(err); }
+    });
+    return;
+  }
+  if (status !== "signedout") return; // loading / unavailable / unconfigured have nothing to wire up
+
+  // ----- Signed out: the form -----
+  let mode = "signin";                        // "signin" or "signup"
+  const $ = (id) => document.getElementById(id);
+  const msg = $("auth-msg");
+  const say = (text, kind) => { msg.textContent = text; msg.className = `auth-msg ${kind || ""}`; };
+
+  // Switch between "Sign in" and "Create account"
+  function applyMode() {
+    const signup = mode === "signup";
+    $("auth-title").textContent = signup ? "Create your account" : "Welcome back";
+    $("auth-sub").textContent = signup ? "It only takes a minute." : "Sign in to your IndieIU account.";
+    $("auth-name-field").hidden = !signup;
+    $("auth-pwhint").hidden = !signup;
+    $("auth-forgot").parentElement.hidden = signup;
+    $("auth-password").autocomplete = signup ? "new-password" : "current-password";
+    $("auth-submit").textContent = signup ? "Create account" : "Sign in";
+    document.querySelectorAll(".auth-tab").forEach((tab) => {
+      const on = tab.dataset.mode === mode;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-pressed", String(on));
+    });
+    say("");
+  }
+  document.querySelectorAll(".auth-tab").forEach((tab) => {
+    tab.addEventListener("click", () => { mode = tab.dataset.mode; applyMode(); });
+  });
+
+  // While waiting for Firebase, switch the buttons off so nothing is sent twice
+  function setBusy(busy, label) {
+    const submit = $("auth-submit");
+    if (!submit) return;                      // the page was replaced (we signed in)
+    submit.disabled = busy;
+    $("auth-google").disabled = busy;
+    submit.textContent = busy ? label : (mode === "signup" ? "Create account" : "Sign in");
+  }
+
+  // After a successful sign-in, go Home
+  function done(text) { showToast(text); location.hash = "#/home"; }
+
+  // Show / hide password
+  $("auth-eye").addEventListener("click", () => {
+    const input = $("auth-password");
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    $("auth-eye").setAttribute("aria-pressed", String(show));
+    $("auth-eye").setAttribute("aria-label", show ? "Hide password" : "Show password");
+    $("auth-eye").innerHTML = icon(show ? "eyeoff" : "eye");
+  });
+
+  // Email + password
+  $("auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("auth-email").value.trim();
+    const password = $("auth-password").value;
+    if (!email) { say("Enter your email address.", "error"); $("auth-email").focus(); return; }
+    if (!/^\S+@\S+\.\S+$/.test(email)) { say("That email address does not look right.", "error"); $("auth-email").focus(); return; }
+    if (!password) { say("Enter your password.", "error"); $("auth-password").focus(); return; }
+    if (mode === "signup" && password.length < 6) { say("Choose a password with at least 6 characters.", "error"); $("auth-password").focus(); return; }
+
+    say("");
+    setBusy(true, mode === "signup" ? "Creating account…" : "Signing in…");
+    try {
+      if (mode === "signup") {
+        await window.IndieAuth.signUpEmail($("auth-name").value.trim(), email, password);
+        done("Account created. We sent you a verification email.");
+      } else {
+        await window.IndieAuth.signInEmail(email, password);
+        done("You are signed in.");
+      }
+    } catch (err) {
+      if ($("auth-msg")) say(authErrorText(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  // Google
+  $("auth-google").addEventListener("click", async () => {
+    say("");
+    setBusy(true, mode === "signup" ? "Creating account…" : "Signing in…");
+    try {
+      await window.IndieAuth.signInGoogle();
+      done("You are signed in.");
+    } catch (err) {
+      if ($("auth-msg")) say(authErrorText(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  // Forgot password
+  $("auth-forgot").addEventListener("click", async () => {
+    const email = $("auth-email").value.trim();
+    if (!email) { say("Type your email above first, then tap Forgot password.", "error"); $("auth-email").focus(); return; }
+    if (!/^\S+@\S+\.\S+$/.test(email)) { say("That email address does not look right.", "error"); return; }
+    try {
+      await window.IndieAuth.resetPassword(email);
+      say("If an account exists for that email, a reset link is on its way. Check your inbox and spam folder.", "ok");
+    } catch (err) {
+      say(authErrorText(err), "error");
+    }
+  });
+
+  applyMode();
+}
+
 /* ---------- START THE APP ---------- */
 buildSidebar();
 renderPage();
+renderAuthButton();
 renderModalContacts();
