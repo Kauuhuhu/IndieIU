@@ -885,3 +885,141 @@ button.tt-cell .icon { width: 16px; height: 16px; }
   .tile { padding: 14px 4px; }
   .tile-label { font-size: 12.5px; }
 }
+
+/* ---------- 12. ATTENDANCE ---------- */
+
+.att-page { display: grid; gap: 28px; }
+.att-note { font-size: 14px; color: var(--muted); }
+.att-note a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+:root[data-theme="dark"] .att-note a { color: #6b9bff; }
+.att-holiday { padding: 12px 14px; color: var(--warn-text); background: var(--warn-soft); border-radius: 10px; }
+
+/* ----- Today / past day panel ----- */
+.att-pastcard { display: grid; gap: 16px; }
+.att-datelabel { display: grid; gap: 8px; max-width: 320px; font-size: 14px; color: var(--muted); }
+.att-datelabel .field { height: 46px; width: 100%; }
+.att-panel-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 4px; }
+.att-panel h3 { font-size: 18px; font-weight: 600; }
+.att-sub { font-size: 13px; color: var(--muted); }
+.att-pastcard .att-panel { padding: 0; background: none; border: 0; }
+.att-classes { display: grid; gap: 10px; margin-top: 14px; }
+.att-class {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; padding: 14px;
+  background: color-mix(in srgb, var(--c) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--c) 30%, var(--border)); border-radius: 12px;
+}
+.att-class-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 260px; }
+.att-class-time { font-size: 13px; color: var(--muted); }
+.att-class-name { font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.att-class-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.att-clear { padding: 4px 8px; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.att-clear:hover { color: var(--text); }
+
+/* The three Present / Absent / No class buttons */
+.att-btns { display: flex; gap: 8px; flex: 0 1 auto; }
+.att-btn {
+  min-width: 96px; min-height: 48px; padding: 0 14px; font-size: 14px; font-weight: 500;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+}
+.att-btn:active { transform: scale(0.97); }
+.att-btn.present:hover { border-color: var(--ok-text); }
+.att-btn.absent:hover { border-color: var(--danger-border); }
+.att-btn.cancelled:hover { border-color: var(--muted); }
+.att-btn.present.active { color: #fff; background: #15803d; border-color: #15803d; }
+.att-btn.absent.active { color: #fff; background: #dc2626; border-color: #dc2626; }
+.att-btn.cancelled.active { color: var(--text); background: var(--surface-2); border-color: var(--muted); }
+
+/* Little status chips (used in the day panel and the history) */
+.att-chip { display: inline-block; padding: 2px 10px; font-size: 12px; font-weight: 600; border-radius: 999px; white-space: nowrap; }
+.att-chip.present { color: var(--ok-text); background: var(--ok-soft); }
+.att-chip.absent { color: var(--danger-text); background: var(--danger-soft); }
+.att-chip.cancelled { color: var(--muted); background: var(--surface-2); }
+
+/* ----- Overall card ----- */
+.att-overall { display: grid; gap: 14px; margin-bottom: 16px; }
+.att-overall-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+.att-big { font-size: 48px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.att-overall-text { display: flex; flex-direction: column; flex: 1 1 200px; min-width: 0; }
+.att-overall-text strong { font-size: 17px; font-weight: 500; }
+.att-overall-text span { font-size: 14px; color: var(--muted); }
+.att-pill { padding: 5px 14px; font-size: 13px; font-weight: 600; border-radius: 999px; }
+
+/* Status colours: ok = green, warn = amber, bad = red, none = grey */
+.att-big.ok, .att-pct.ok { color: var(--ok-text); }
+.att-big.warn, .att-pct.warn { color: var(--warn-text); }
+.att-big.bad, .att-pct.bad { color: var(--danger-text); }
+.att-big.none, .att-pct.none { color: var(--muted); }
+.att-pill.ok { color: var(--ok-text); background: var(--ok-soft); }
+.att-pill.warn { color: var(--warn-text); background: var(--warn-soft); }
+.att-pill.bad { color: var(--danger-text); background: var(--danger-soft); }
+.att-pill.none { color: var(--muted); background: var(--surface-2); }
+
+/* Progress bar with a tick at the target */
+.att-bar { position: relative; height: 10px; background: var(--surface-2); border-radius: 999px; }
+.att-fill { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
+.att-fill.ok { background: #22c55e; }
+.att-fill.warn { background: #f59e0b; }
+.att-fill.bad { background: #ef4444; }
+.att-fill.none { background: var(--muted); }
+.att-tick { position: absolute; top: -4px; width: 2px; height: 18px; background: var(--text); border-radius: 2px; transform: translateX(-1px); opacity: 0.7; }
+.att-msg { font-size: 14px; color: var(--muted); }
+.att-msg strong { color: var(--text); font-weight: 600; }
+
+/* Target slider */
+.att-target { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.att-target label { font-size: 14px; color: var(--muted); }
+.att-target label strong { color: var(--text); font-size: 16px; }
+.att-target input[type="range"] { width: 100%; height: 36px; accent-color: var(--accent); cursor: pointer; }
+.att-target-scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+
+/* ----- Subject cards ----- */
+.att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr)); gap: 16px; }
+.att-card {
+  display: flex; flex-direction: column; gap: 12px; padding: 18px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  transition: border-color 0.18s, transform 0.18s;
+}
+.att-card:hover { border-color: color-mix(in srgb, var(--c) 60%, var(--border)); transform: translateY(-2px); }
+.att-card-head { display: flex; align-items: flex-start; gap: 12px; }
+.att-dot { flex-shrink: 0; width: 12px; height: 12px; margin-top: 6px; border-radius: 50%; background: var(--c); }
+.att-card-title { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; flex: 1; min-width: 0; }
+.att-card-title h3 { font-size: 16px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.att-pct { font-size: 26px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.att-nums { font-size: 14px; color: var(--muted); }
+.att-nums strong { font-size: 18px; color: var(--text); }
+.att-adjust { display: grid; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
+.att-adjust-title { font-size: 12px; color: var(--muted); }
+.att-step { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
+.att-step-btns { display: flex; gap: 6px; }
+.att-stepbtn {
+  min-width: 52px; min-height: 44px; font-size: 15px; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+  transition: border-color 0.15s, opacity 0.15s;
+}
+.att-stepbtn:hover:not(:disabled) { border-color: var(--accent); }
+.att-stepbtn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* ----- History ----- */
+.att-hist-date { margin: 16px 0 6px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.att-hist-date:first-child { margin-top: 0; }
+.att-hist-list { display: grid; gap: 4px; }
+.att-hist-item { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 10px; transition: background 0.15s; }
+.att-hist-item:hover { background: var(--surface-2); }
+.att-hist-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.att-hist-main strong { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.att-hist-main small { font-size: 13px; color: var(--muted); }
+.att-hist-item .btn { min-height: 40px; }
+.att-more { margin-top: 14px; }
+
+.att-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 18px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--border); }
+
+/* ----- Small screens: bigger, full-width tap targets ----- */
+@media (max-width: 640px) {
+  .att-btns { width: 100%; }
+  .att-btn { flex: 1; min-width: 0; min-height: 52px; }
+  .att-big { font-size: 40px; }
+  .att-panel-head .btn { width: 100%; min-height: 46px; }
+  .att-stepbtn { min-width: 60px; min-height: 48px; }
+  .att-hist-item { flex-wrap: wrap; }
+}

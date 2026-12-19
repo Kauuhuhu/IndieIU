@@ -12,6 +12,7 @@
      8. Emergency page (filters, search, call / directions / copy buttons)
      9. Faculty Directory + official links on Study Materials
     10. Timetable (weekly grid, today card, edit mode, export / import)
+    11. Attendance (marks per class, subject cards, bunk calculator, history)
    To add a new page later: add it to PAGES and to NAV_GROUPS. That's it!
    ===================================================================== */
 
@@ -216,6 +217,9 @@ function renderPage() {
   } else if (id === "emergency") {
     pageEl.innerHTML = emergencyPageHTML();
     initEmergencyPage();           // load the contacts and connect filters, search, sort
+  } else if (id === "attendance") {
+    pageEl.innerHTML = attendancePageHTML();
+    initAttendancePage();          // load subjects + timetable + saved marks, then draw
   } else if (id === "timetable") {
     pageEl.innerHTML = timetablePageHTML();
     initTimetablePage();           // load subjects + timetable, then draw it
@@ -2062,6 +2066,524 @@ function exportTimetable() {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast("Timetable downloaded.");
+}
+
+/* ---------- 11. ATTENDANCE ---------- */
+
+/*
+  THE BUNK FORMULAS
+  -----------------
+  a = classes attended so far        t = classes held so far (cancelled ones are NOT counted)
+  P = target in whole percent (60 to 90)
+
+  Current percentage:           a / t * 100
+
+  Reached the target?           a / t >= P / 100   <=>   100*a >= P*t     (integers only, no rounding errors)
+
+  1) HOW MANY CAN I STILL MISS?  (only when at or above target)
+     If I miss x more classes, I have a out of (t + x). I need:
+         a / (t + x) >= P / 100
+         100*a >= P*(t + x)
+         x <= (100*a - P*t) / P
+     So the answer is the biggest whole number:    x = floor( (100*a - P*t) / P )
+
+  2) HOW MANY MUST I ATTEND IN A ROW?  (only when below target)
+     If I attend y more classes in a row, I have (a + y) out of (t + y). I need:
+         (a + y) / (t + y) >= P / 100
+         100*(a + y) >= P*(t + y)
+         y * (100 - P) >= P*t - 100*a
+     So the answer is the smallest whole number:   y = ceil( (P*t - 100*a) / (100 - P) )
+     (P is at most 90, so 100 - P is never zero.)
+
+  Worked example: a = 15, t = 20, P = 75.  100*15 = 1500 >= 75*20 = 1500, so we are at target.
+     x = floor((1500 - 1500) / 75) = 0  ->  we cannot miss any class.
+  Another: a = 14, t = 20, P = 75.  1400 < 1500, below target.
+     y = ceil((1500 - 1400) / 25) = 4   ->  attend the next 4 classes (18 / 24 = 75%).
+
+  A lab that takes 2 slots counts as 2 classes (it adds 2 to t, and 2 to a if present).
+*/
+
+const KEY_ATTENDANCE = "indieiu-attendance"; // where everything is saved in the browser
+const ATT_LABELS = { present: "Present", absent: "Absent", cancelled: "No class" };
+
+// The page's working state
+const att = {
+  data: null,        // { records, holidays, adjust, target }  (see attLoad below)
+  subjects: [],      // from data/subjects.json
+  pastDate: "",      // the date chosen in "Mark a past day"
+  showAllHistory: false,
+  initToken: 0,      // lets an old, slow page load cancel itself
+};
+
+/*
+  HOW THE SAVED DATA LOOKS:
+  records:  { "2026-12-18|s2": { subjectId, status, span, start } }
+            The key is DATE + SLOT, so marking the same class twice just replaces
+            the old mark. It can never be counted twice.
+            status = "present" | "absent" | "cancelled"; span = 1 or 2 (2-slot lab).
+  holidays: { "2026-12-25": true }                 a whole day with no classes
+  adjust:   { subjectId: { present: 0, absent: 0 } }   manual corrections (+1 / -1 buttons)
+  target:   75
+*/
+
+/* ----- Loading, cleaning and saving ----- */
+
+function attLoad() {
+  const fresh = { records: {}, holidays: {}, adjust: {}, target: 75 };
+  const raw = loadSaved(KEY_ATTENDANCE, null);
+  if (!raw || typeof raw !== "object") return fresh;
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+
+  if (raw.records && typeof raw.records === "object") {
+    for (const [key, r] of Object.entries(raw.records)) {
+      if (!r || !dateRe.test(key.split("|")[0]) || typeof r.subjectId !== "string") continue;
+      if (!["present", "absent", "cancelled"].includes(r.status)) continue;
+      fresh.records[key] = { subjectId: r.subjectId, status: r.status, span: r.span === 2 ? 2 : 1,
+                             start: typeof r.start === "string" ? r.start : "00:00" };
+    }
+  }
+  if (raw.holidays && typeof raw.holidays === "object") {
+    for (const date of Object.keys(raw.holidays)) if (dateRe.test(date) && raw.holidays[date]) fresh.holidays[date] = true;
+  }
+  if (raw.adjust && typeof raw.adjust === "object") {
+    for (const [id, a] of Object.entries(raw.adjust)) {
+      if (a && typeof a === "object") fresh.adjust[id] = { present: parseInt(a.present, 10) || 0, absent: parseInt(a.absent, 10) || 0 };
+    }
+  }
+  const target = parseInt(raw.target, 10);
+  fresh.target = target >= 60 && target <= 90 ? target : 75;
+  return fresh;
+}
+
+function attSave() { saveValue(KEY_ATTENDANCE, att.data); }
+
+/* ----- Counting ----- */
+
+// Works out attended / total for every subject
+function attStats() {
+  const stats = {};
+  att.subjects.forEach((s) => { stats[s.id] = { attended: 0, total: 0 }; });
+
+  for (const [key, r] of Object.entries(att.data.records)) {
+    const date = key.split("|")[0];
+    if (att.data.holidays[date]) continue;      // a holiday counts nothing
+    if (r.status === "cancelled") continue;     // cancelled classes are NEVER counted
+    const s = stats[r.subjectId];
+    if (!s) continue;                           // a subject that no longer exists
+    const weight = r.span === 2 ? 2 : 1;        // a 2-slot lab counts as 2 classes
+    s.total += weight;
+    if (r.status === "present") s.attended += weight;
+  }
+
+  // Manual corrections: "present" adds to attended AND total, "absent" adds to total only
+  att.subjects.forEach((subject) => {
+    const adj = att.data.adjust[subject.id];
+    const s = stats[subject.id];
+    if (adj) { s.attended += adj.present; s.total += adj.present + adj.absent; }
+    s.attended = Math.max(0, s.attended);
+    s.total = Math.max(s.attended, s.total);
+  });
+  return stats;
+}
+
+// "ok" (at or above target), "warn" (within 10 points below), "bad" (lower), "none" (no classes yet)
+// Integer maths: a/t >= P/100  is the same as  100*a >= P*t
+function attStatusOf(a, t, P) {
+  if (t === 0) return "none";
+  if (100 * a >= P * t) return "ok";
+  if (100 * a >= (P - 10) * t) return "warn";
+  return "bad";
+}
+
+function attPct(a, t) {   // 15, 20 -> "75%"   17, 23 -> "73.9%"   0, 0 -> "–"
+  return t ? `${Math.round((a / t) * 1000) / 10}%` : "–";
+}
+
+// The "smart message": see THE BUNK FORMULAS above
+function attMessage(a, t, P) {
+  if (t === 0) return "Mark your first class to see tips.";
+  if (100 * a >= P * t) {
+    const x = Math.floor((100 * a - P * t) / P);
+    if (x <= 0) return "You are right at your target. Missing the next class would drop you below it.";
+    return `You can miss <strong>${x}</strong> more class${x === 1 ? "" : "es"} and stay at target`;
+  }
+  const y = Math.ceil((P * t - 100 * a) / (100 - P));
+  return y === 1
+    ? "Attend the next <strong>1</strong> class to reach target"
+    : `Attend the next <strong>${y}</strong> classes in a row to reach target`;
+}
+
+/* ----- Dates and the timetable ----- */
+
+function attToday() {   // today as "YYYY-MM-DD"
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function attDateLabel(dateStr, short) {
+  const d = parseDate(dateStr);
+  const opts = short ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+  return d.toLocaleDateString("en-IN", opts);
+}
+// The classes the timetable has on that date's weekday (null on a Sunday).
+// This reuses classesForDay() from the Timetable page.
+function attClassesOn(dateStr) {
+  const idx = (parseDate(dateStr).getDay() + 6) % 7;
+  return idx > 5 ? null : classesForDay(DAYS[idx].key);
+}
+// The saved mark for one class on one date ("" if not marked)
+function attStatusFor(dateStr, block) {
+  const rec = att.data.records[`${dateStr}|${block.slot.id}`];
+  return rec && rec.subjectId === block.subject.id ? rec.status : "";
+}
+
+/* ----- The page layout ----- */
+
+function attendancePageHTML() {
+  return `
+  <div class="att-page">
+    <div class="page-head">
+      <h1>Attendance</h1>
+      <p>Mark your classes and see how many you can still miss. Your data is stored only on this device.</p>
+    </div>
+
+    <section aria-labelledby="att-today-title">
+      <h2 class="section-title" id="att-today-title">Today's classes</h2>
+      <div id="att-today"><p class="empty">Loading…</p></div>
+    </section>
+
+    <section aria-labelledby="att-past-title">
+      <h2 class="section-title" id="att-past-title">Mark a past day</h2>
+      <div class="card att-pastcard">
+        <label class="att-datelabel" for="att-date">Pick a date to fill in classes you forgot to mark
+          <input class="field" id="att-date" type="date" max="${attToday()}" />
+        </label>
+        <div id="att-past"></div>
+      </div>
+    </section>
+
+    <section aria-labelledby="att-sum-title">
+      <h2 class="section-title" id="att-sum-title">Your attendance</h2>
+      <div class="card att-overall">
+        <div id="att-overall"></div>
+        <div class="att-target">
+          <label for="att-target">Attendance target: <strong id="att-target-val">75%</strong></label>
+          <input id="att-target" type="range" min="60" max="90" step="1" value="75" />
+          <div class="att-target-scale" aria-hidden="true"><span>60%</span><span>75%</span><span>90%</span></div>
+        </div>
+      </div>
+      <div class="att-grid" id="att-subjects"></div>
+    </section>
+
+    <section aria-labelledby="att-hist-title">
+      <h2 class="section-title" id="att-hist-title">History</h2>
+      <div class="card" id="att-history"></div>
+    </section>
+
+    <footer class="att-foot">
+      <p>Your data is stored only on this device. Clearing your browser data will erase it.</p>
+      <button class="btn danger" id="att-reset" type="button">Reset all</button>
+    </footer>
+  </div>`;
+}
+
+async function initAttendancePage() {
+  const token = ++att.initToken;
+  att.subjects = await loadSubjects();
+  const timetable = await loadTimetableData();
+  if (token !== att.initToken || !document.getElementById("att-today")) return; // left the page
+  // classesForDay() (from the Timetable code) reads the shared "tt" object, so we fill it in
+  tt.subjects = att.subjects;
+  tt.data = timetable;
+  att.data = attLoad();
+  att.pastDate = "";
+  att.showAllHistory = false;
+
+  const root = document.querySelector(".att-page");
+
+  // ONE click listener for every button on the page (event delegation)
+  root.addEventListener("click", (e) => {
+    const mark = e.target.closest("[data-mark]");
+    if (mark) return attMark(mark.dataset.date, mark.dataset.slot, mark.dataset.mark);
+    const clear = e.target.closest("[data-clear]");
+    if (clear) return attClear(`${clear.dataset.date}|${clear.dataset.slot}`);
+    const holiday = e.target.closest("[data-holiday]");
+    if (holiday) return attToggleHoliday(holiday.dataset.holiday);
+    const adjust = e.target.closest("[data-adjust]");
+    if (adjust) return attAdjust(adjust.dataset.subject, adjust.dataset.adjust, Number(adjust.dataset.delta));
+    const undo = e.target.closest("[data-undo]");
+    if (undo) return attClear(undo.dataset.undo);
+    const undoHoliday = e.target.closest("[data-undo-holiday]");
+    if (undoHoliday) return attToggleHoliday(undoHoliday.dataset.undoHoliday);
+    if (e.target.closest("#att-more")) { att.showAllHistory = !att.showAllHistory; return attRenderHistory(); }
+  });
+
+  // Date picker for past days
+  document.getElementById("att-date").addEventListener("change", (e) => {
+    att.pastDate = e.target.value;
+    attRenderPast();
+  });
+
+  // Target slider: update the numbers while you drag
+  const slider = document.getElementById("att-target");
+  slider.value = att.data.target;
+  document.getElementById("att-target-val").textContent = `${att.data.target}%`;
+  slider.addEventListener("input", () => {
+    att.data.target = Number(slider.value);
+    document.getElementById("att-target-val").textContent = `${att.data.target}%`;
+    attSave();
+    attRenderSummary();
+    attRenderSubjects();
+  });
+
+  // Reset all (asks first)
+  document.getElementById("att-reset").addEventListener("click", () => {
+    confirmDialog({
+      title: "Reset all attendance?",
+      message: `This clears every marked class, holiday and manual correction on this device. Your target stays at ${att.data.target}%. This cannot be undone.`,
+      confirmLabel: "Reset all",
+      danger: true,
+      onConfirm: () => {
+        att.data = { records: {}, holidays: {}, adjust: {}, target: att.data.target };
+        attSave();
+        attRenderAll();
+        showToast("Attendance reset.");
+      },
+    });
+  });
+
+  attRenderAll();
+}
+
+function attRenderAll() {
+  if (!document.getElementById("att-today") || !att.data) return;
+  attRenderToday();
+  attRenderPast();
+  attRenderSummary();
+  attRenderSubjects();
+  attRenderHistory();
+}
+
+/* ----- Actions (each one saves, then redraws) ----- */
+
+// Mark one class. The key is date + slot, so marking again simply REPLACES the old mark.
+function attMark(dateStr, slotId, status) {
+  const blocks = attClassesOn(dateStr) || [];
+  const block = blocks.find((b) => b.slot.id === slotId);
+  if (!block) return;
+  att.data.records[`${dateStr}|${slotId}`] = { subjectId: block.subject.id, status, span: block.span, start: block.start };
+  attSave();
+  attRenderAll();
+}
+
+function attClear(key) {
+  delete att.data.records[key];
+  attSave();
+  attRenderAll();
+}
+
+function attToggleHoliday(dateStr) {
+  if (att.data.holidays[dateStr]) delete att.data.holidays[dateStr];
+  else att.data.holidays[dateStr] = true;
+  attSave();
+  attRenderAll();
+}
+
+// The +1 / -1 correction buttons. kind is "present" or "absent".
+function attAdjust(subjectId, kind, delta) {
+  const adj = att.data.adjust[subjectId] || (att.data.adjust[subjectId] = { present: 0, absent: 0 });
+  adj[kind] += delta;
+  attSave();
+  attRenderSummary();
+  attRenderSubjects();
+}
+
+/* ----- Drawing: day panels (today + past day) ----- */
+
+function attDayPanelHTML(dateStr) {
+  const label = attDateLabel(dateStr);
+  const blocks = attClassesOn(dateStr);
+  if (blocks === null) return `<div class="card att-panel"><h3>${label}</h3><p class="att-note">This is a Sunday, so there are no classes.</p></div>`;
+
+  const holiday = !!att.data.holidays[dateStr];
+  const marked = blocks.filter((b) => attStatusFor(dateStr, b)).length;
+  const holidayBtn = `<button class="btn small ${holiday ? "" : "ghost"}" type="button" data-holiday="${dateStr}">${holiday ? "Remove holiday" : "Mark whole day as holiday"}</button>`;
+
+  let body;
+  if (holiday) {
+    body = `<p class="att-note att-holiday">Holiday: no classes are counted for this day.</p>`;
+  } else if (!blocks.length) {
+    body = `<p class="att-note">Your timetable has no classes on this weekday yet. Add them on the <a href="#/timetable">Timetable page</a>.</p>`;
+  } else {
+    body = `<ul class="att-classes">${blocks.map((b) => attClassHTML(dateStr, b)).join("")}</ul>`;
+  }
+  return `
+    <div class="card att-panel">
+      <div class="att-panel-head">
+        <div><h3>${label}</h3>${!holiday && blocks.length ? `<p class="att-sub">${marked} of ${blocks.length} marked</p>` : ""}</div>
+        ${holidayBtn}
+      </div>
+      ${body}
+    </div>`;
+}
+
+function attClassHTML(dateStr, b) {
+  const status = attStatusFor(dateStr, b);
+  const buttons = ["present", "absent", "cancelled"].map((s) => `
+    <button class="att-btn ${s} ${status === s ? "active" : ""}" type="button" aria-pressed="${status === s}"
+            data-mark="${s}" data-date="${dateStr}" data-slot="${b.slot.id}"
+            aria-label="${ATT_LABELS[s]}: ${escapeHTML(b.subject.name)}">${ATT_LABELS[s]}</button>`).join("");
+  return `
+    <li class="att-class" style="--c:${safeColor(b.subject.color)}">
+      <div class="att-class-info">
+        <span class="att-class-time">${fmt12(b.start)} to ${fmt12(b.end)}</span>
+        <strong class="att-class-name">${escapeHTML(b.subject.name)}</strong>
+        <span class="att-class-meta">
+          <span class="tt-badge">${TYPE_LABELS[b.subject.type] || ""}${b.span === 2 ? ", 2 slots: counts as 2 classes" : ""}</span>
+          ${status ? `<span class="att-chip ${status}">${status === "cancelled" ? "No class: not counted" : ATT_LABELS[status]}</span>
+                      <button class="att-clear" type="button" data-clear data-date="${dateStr}" data-slot="${b.slot.id}">Clear</button>` : ""}
+        </span>
+      </div>
+      <div class="att-btns" role="group" aria-label="Mark ${escapeHTML(b.subject.name)}">${buttons}</div>
+    </li>`;
+}
+
+function attRenderToday() {
+  const el = document.getElementById("att-today");
+  if (el) el.innerHTML = attDayPanelHTML(attToday());
+}
+
+function attRenderPast() {
+  const el = document.getElementById("att-past");
+  if (!el) return;
+  const date = att.pastDate;
+  if (!date) { el.innerHTML = `<p class="att-note">Choose a date above and that weekday's classes will appear here.</p>`; return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(parseDate(date)) || date > attToday()) {
+    el.innerHTML = `<p class="att-note">Pick a date up to today.</p>`;
+    return;
+  }
+  el.innerHTML = attDayPanelHTML(date);
+}
+
+/* ----- Drawing: summary and subject cards ----- */
+
+const ATT_STATUS_TEXT = { ok: "On track", warn: "Close to target", bad: "Below target", none: "No classes yet" };
+
+// A progress bar in the status colour, with a thin tick at the target
+function attBarHTML(a, t, P, status) {
+  const width = t ? Math.min(100, (a / t) * 100) : 0;
+  return `<div class="att-bar" role="img" aria-label="${attPct(a, t)} attended, target ${P}%">
+            <div class="att-fill ${status}" style="width:${width}%"></div>
+            <span class="att-tick" style="left:${P}%" title="Target ${P}%"></span>
+          </div>`;
+}
+
+function attRenderSummary() {
+  const el = document.getElementById("att-overall");
+  if (!el) return;
+  const stats = attStats();
+  const P = att.data.target;
+  let a = 0, t = 0;
+  att.subjects.forEach((s) => { a += stats[s.id].attended; t += stats[s.id].total; });
+  const status = attStatusOf(a, t, P);
+  el.innerHTML = `
+    <div class="att-overall-top">
+      <div class="att-big ${status}">${attPct(a, t)}</div>
+      <div class="att-overall-text">
+        <strong>${a} attended of ${t} held</strong>
+        <span>Overall, across all subjects. Target ${P}%.</span>
+      </div>
+      <span class="att-pill ${status}">${ATT_STATUS_TEXT[status]}</span>
+    </div>
+    ${attBarHTML(a, t, P, status)}
+    <p class="att-msg">${attMessage(a, t, P)}</p>`;
+}
+
+function attRenderSubjects() {
+  const el = document.getElementById("att-subjects");
+  if (!el) return;
+  const stats = attStats();
+  const P = att.data.target;
+  el.innerHTML = att.subjects.map((s) => {
+    const { attended: a, total: t } = stats[s.id];
+    const status = attStatusOf(a, t, P);
+    const missed = t - a;
+    const step = (kind, label, value) => `
+      <div class="att-step">
+        <span>${label} <strong>${value}</strong></span>
+        <div class="att-step-btns">
+          <button class="att-stepbtn" type="button" data-adjust="${kind}" data-delta="-1" data-subject="${escapeHTML(s.id)}"
+                  ${value <= 0 ? "disabled" : ""} aria-label="Remove one ${label.toLowerCase()} class from ${escapeHTML(s.name)}">−1</button>
+          <button class="att-stepbtn" type="button" data-adjust="${kind}" data-delta="1" data-subject="${escapeHTML(s.id)}"
+                  aria-label="Add one ${label.toLowerCase()} class to ${escapeHTML(s.name)}">+1</button>
+        </div>
+      </div>`;
+    return `
+      <article class="att-card" style="--c:${safeColor(s.color)}">
+        <div class="att-card-head">
+          <span class="att-dot" aria-hidden="true"></span>
+          <div class="att-card-title">
+            <h3>${escapeHTML(s.name)}</h3>
+            <span class="em-tag">${TYPE_LABELS[s.type] || s.type}</span>
+          </div>
+          <div class="att-pct ${status}">${attPct(a, t)}</div>
+        </div>
+        <p class="att-nums"><strong>${a}</strong> / ${t} classes attended</p>
+        ${attBarHTML(a, t, P, status)}
+        <p class="att-msg">${attMessage(a, t, P)}</p>
+        <div class="att-adjust">
+          <span class="att-adjust-title">Correct manually</span>
+          ${step("present", "Attended", a)}
+          ${step("absent", "Missed", missed)}
+        </div>
+      </article>`;
+  }).join("");
+}
+
+/* ----- Drawing: history ----- */
+
+function attRenderHistory() {
+  const el = document.getElementById("att-history");
+  if (!el) return;
+
+  // Every mark and every holiday, newest date first
+  const entries = [];
+  for (const [key, r] of Object.entries(att.data.records)) entries.push({ kind: "mark", key, date: key.split("|")[0], ...r });
+  for (const date of Object.keys(att.data.holidays)) entries.push({ kind: "holiday", date });
+  entries.sort((x, y) => (x.date === y.date ? (x.start || "").localeCompare(y.start || "") : x.date < y.date ? 1 : -1));
+
+  if (!entries.length) {
+    el.innerHTML = `<p class="empty">Nothing marked yet. Your marks will be listed here, and you can undo any of them.</p>`;
+    return;
+  }
+  const LIMIT = 30;
+  const shown = att.showAllHistory ? entries : entries.slice(0, LIMIT);
+
+  let html = "", currentDate = "";
+  shown.forEach((en) => {
+    if (en.date !== currentDate) {
+      if (currentDate) html += `</ul>`;
+      currentDate = en.date;
+      html += `<h3 class="att-hist-date">${attDateLabel(en.date, true)}</h3><ul class="att-hist-list">`;
+    }
+    if (en.kind === "holiday") {
+      html += `<li class="att-hist-item"><span class="att-hist-main"><strong>Holiday</strong><small>Whole day, no classes counted</small></span>
+               <button class="btn small" type="button" data-undo-holiday="${en.date}">Undo</button></li>`;
+    } else {
+      const subject = att.subjects.find((s) => s.id === en.subjectId);
+      const ignored = att.data.holidays[en.date] ? " (not counted: holiday)" : "";
+      html += `<li class="att-hist-item">
+        <span class="att-hist-main"><strong>${escapeHTML(subject ? subject.name : "Unknown subject")}</strong>
+          <small>${fmt12(en.start)}${en.span === 2 ? ", 2 classes" : ""}${ignored}</small></span>
+        <span class="att-chip ${en.status}">${ATT_LABELS[en.status]}</span>
+        <button class="btn small" type="button" data-undo="${escapeHTML(en.key)}">Undo</button></li>`;
+    }
+  });
+  html += `</ul>`;
+  if (entries.length > LIMIT) {
+    html += `<button class="btn small att-more" id="att-more" type="button">${att.showAllHistory ? "Show fewer" : `Show all ${entries.length}`}</button>`;
+  }
+  el.innerHTML = html;
 }
 
 /* ---------- START THE APP ---------- */
